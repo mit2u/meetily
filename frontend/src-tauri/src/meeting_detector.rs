@@ -1,8 +1,8 @@
 // Auto-detect meetings and toggle recording without user input.
 //
-// Signals watched:
-//   1. Process launches — Zoom, Teams, Slack, Discord, Webex, GoToMeeting desktop apps
-//   2. Browser tab URLs — Google Meet, Zoom-web, Teams-web, Whereby (Chrome/Safari/Arc/Edge)
+// Signals watched (Zoom and Google Meet only):
+//   1. Zoom desktop app with an in-meeting window
+//   2. Browser tab URLs — Google Meet, Zoom-web (Chrome/Safari/Arc/Edge)
 //
 // State machine:
 //   - "auto-started" flag tracks whether WE fired the record. If the user
@@ -32,17 +32,6 @@ static SUPPRESSED: AtomicBool = AtomicBool::new(false);
 /// after this many consecutive misses (~60s at the 10s interval).
 const MISSES_BEFORE_STOP: u32 = 6;
 
-/// Apps whose presence in the process list is a "call-only" signal — these
-/// apps are launched to make/join a call, not left idling. Zoom is EXCLUDED
-/// from this list even though it's the most common — Zoom often idles with
-/// its home screen open, so we check its window title instead (see below).
-const CALL_ONLY_PROCESSES: &[&str] = &[
-    "Webex",             // Webex
-    "GoToMeeting",       // GoTo Meeting
-    "BlueJeans",         // BlueJeans
-    "GoogleMeet",        // Google Meet standalone app (if installed)
-];
-
 /// Substring in Zoom's window title that means we're actually in a meeting
 /// (as opposed to sitting on the home screen). Zoom uses "Zoom Meeting" for
 /// active meetings, and "Zoom" / "Zoom - Free Account" etc. when idle.
@@ -54,12 +43,6 @@ const MEETING_URL_PATTERNS: &[&str] = &[
     "zoom.us/j/",                   // Zoom join links
     "zoom.us/wc/",                  // Zoom web-client meeting
     "app.zoom.us/wc/",              // Zoom web-client alt host
-    "teams.microsoft.com/l/meetup-join", // Teams meetup-join
-    "teams.live.com/meet",          // Teams personal
-    "teams.microsoft.com/v2/",      // Teams v2 web client
-    "whereby.com/",                 // Whereby room URLs
-    "app.gather.town/app/",         // Gather Town
-    "around.co/r/",                 // Around
 ];
 
 /// Browsers we can query for open tabs via AppleScript.
@@ -81,18 +64,9 @@ fn matching_meeting_process() -> Option<String> {
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
 
-    // 1) Call-only apps: presence = meeting.
     let processes = sys.processes();
-    for proc in processes.values() {
-        let name = proc.name().to_string_lossy();
-        for target in CALL_ONLY_PROCESSES {
-            if name == *target {
-                return Some(name.to_string());
-            }
-        }
-    }
 
-    // 2) Zoom: only fires if its main window title contains "Meeting" (idle
+    // Zoom: only fires if its main window title contains "Meeting" (idle
     // Zoom shows "Zoom" or "Zoom - Free Account", active meeting shows
     // "Zoom Meeting"). Skips the false-positive of idle Zoom.
     let zoom_running = processes.values().any(|p| p.name().to_string_lossy() == "zoom.us");
