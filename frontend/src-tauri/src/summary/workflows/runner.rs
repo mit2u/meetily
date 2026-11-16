@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info};
+use log::{error, info};
 
 // Per-run cancellation registry (mirrors summary::service CANCELLATION_REGISTRY).
 static RUN_CANCELLATION: Lazy<Arc<Mutex<HashMap<String, CancellationToken>>>> =
@@ -75,7 +75,7 @@ pub async fn run_workflow_background<R: tauri::Runtime>(
                     let cfg = workflow.neohive_config();
                     if cfg.enabled && cfg.auto_export {
                         if let Err(e) = crate::summary::workflows::commands::export_run(&pool, &run_id).await {
-                            tracing::warn!("Auto-export to NeoHive failed for run {}: {}", run_id, e);
+                            log::warn!("Auto-export to NeoHive failed for run {}: {}", run_id, e);
                         }
                     }
 
@@ -84,7 +84,7 @@ pub async fn run_workflow_background<R: tauri::Runtime>(
                         // `save_run_to_obsidian` already marks the run `failed` itself at
                         // genuine filesystem-failure points; just log here.
                         if let Err(e) = crate::summary::workflows::commands::save_run_to_obsidian(&pool, &run_id).await {
-                            tracing::warn!("Auto-save to Obsidian failed for run {}: {}", run_id, e);
+                            log::warn!("Auto-save to Obsidian failed for run {}: {}", run_id, e);
                         }
                     }
                 }
