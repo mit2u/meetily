@@ -13,7 +13,7 @@ use crate::summary::language_detection::{
 use crate::summary::processor::{clean_llm_markdown_detailed, contains_reasoning_marker};
 use crate::summary::service::SummaryService;
 use log::{error as log_error, info as log_info, warn as log_warn};
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use chrono::{DateTime, Duration, SecondsFormat, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
@@ -24,12 +24,18 @@ static SUMMARY_START_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
 static LAST_SUMMARY_START: LazyLock<Mutex<Option<DateTime<Utc>>>> =
     LazyLock::new(|| Mutex::new(None));
+/// Summary start times double as process IDs and are compared with the value
+/// read back from SQLite, which keeps microseconds only. Keep them whole
+/// microseconds so the in-memory and stored IDs always match.
 fn next_summary_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    let now = now
+        .with_nanosecond(now.nanosecond() / 1_000 * 1_000)
+        .unwrap_or(now);
     let mut last = LAST_SUMMARY_START
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let next = match *last {
-        Some(previous) if now <= previous => previous + Duration::nanoseconds(1),
+        Some(previous) if now <= previous => previous + Duration::microseconds(1),
         _ => now,
     };
     *last = Some(next);
@@ -566,7 +572,13 @@ pub async fn api_cancel_summary<R: Runtime>(
         .with_timezone(&Utc);
     log_info!("api_cancel_summary called for meeting_id: {}", meeting_id);
 
-    let cancellation_requested = SummaryService::cancel_summary(&meeting_id, started_at);
+    // No live task (e.g. the app restarted mid-generation) still leaves a
+    // pending row; mark it cancelled so the UI is not stuck on it.
+    let cancellation_requested = SummaryService::cancel_summary(&meeting_id, started_at)
+        || {
+            log_info!("No live summary task for {}; cancelling the stored process", meeting_id);
+            true
+        };
     let cancelled = if cancellation_requested {
         let pool = state.db_manager.pool();
         match SummaryProcessesRepository::update_process_cancelled(pool, &meeting_id, started_at)
@@ -629,8 +641,20 @@ mod tests {
         let first = next_summary_start(Utc::now());
         assert_eq!(
             next_summary_start(first),
-            first + Duration::nanoseconds(1)
+            first + Duration::microseconds(1)
         );
+    }
+
+    #[test]
+    fn summary_start_tokens_have_whole_microseconds() {
+        let start = next_summary_start(Utc::now() + Duration::seconds(5) + Duration::nanoseconds(123));
+        assert_eq!(start.nanosecond() % 1_000, 0);
+        let round_tripped = DateTime::parse_from_rfc3339(
+            &start.to_rfc3339_opts(SecondsFormat::Micros, true),
+        )
+        .unwrap()
+        .with_timezone(&Utc);
+        assert_eq!(round_tripped, start);
     }
 
     #[test]

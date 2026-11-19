@@ -6,7 +6,7 @@ import { TemplateInfo } from '@/types/template';
 
 export function useTemplates() {
   const [availableTemplates, setAvailableTemplates] = useState<TemplateInfo[]>([]);
-  const [selectedTemplate, setSelectedTemplate] = useState<string>('standard_meeting');
+  const [selectedTemplate, setSelectedTemplate] = useState<string>('daily_standup');
 
   const refresh = useCallback(async () => {
     try {
